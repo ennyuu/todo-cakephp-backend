@@ -1,19 +1,6 @@
 <?php
 declare(strict_types=1);
 
-/**
- * CakePHP(tm) : Rapid Development Framework (https://cakephp.org)
- * Copyright (c) Cake Software Foundation, Inc. (https://cakefoundation.org)
- *
- * Licensed under The MIT License
- * For full copyright and license information, please see the LICENSE.txt
- * Redistributions of files must retain the above copyright notice.
- *
- * @copyright Copyright (c) Cake Software Foundation, Inc. (https://cakefoundation.org)
- * @link      https://cakephp.org CakePHP(tm) Project
- * @since     3.3.0
- * @license   https://opensource.org/licenses/mit-license.php MIT License
- */
 namespace App;
 
 use Cake\Core\Configure;
@@ -33,8 +20,6 @@ use Cake\Routing\Middleware\RoutingMiddleware;
  *
  * This defines the bootstrapping logic and middleware layers you
  * want to use in your application.
- *
- * @extends \Cake\Http\BaseApplication<\App\Application>
  */
 class Application extends BaseApplication
 {
@@ -50,11 +35,6 @@ class Application extends BaseApplication
 
         if (PHP_SAPI === 'cli') {
             $this->bootstrapCli();
-        } else {
-            FactoryLocator::add(
-                'Table',
-                (new TableLocator())->allowFallbackClass(false)
-            );
         }
 
         /*
@@ -79,17 +59,19 @@ class Application extends BaseApplication
         $middlewareQueue
             // Catch any exceptions in the lower layers,
             // and make an error page/response
-            ->add(new ErrorHandlerMiddleware(Configure::read('Error'), $this))
+            ->add(new ErrorHandlerMiddleware(Configure::read('Error')))
 
-            // Handle plugin/theme assets like CakePHP normally does.
+            // Handle plugin/theme assets like CakePHP plugin assets.
             ->add(new AssetMiddleware([
                 'cacheTime' => Configure::read('Asset.cacheTime'),
             ]))
 
             // Add routing middleware.
             // If you have a large number of routes connected, turning on routes
-            // caching in production could improve performance.
-            // See https://github.com/CakeDC/cakephp-cached-routing
+            // caching in production could improve performance. For that when
+            // creating the middleware instance specify the cache config name by
+            // using it's second constructor argument:
+            // `new RoutingMiddleware($this, '_cake_routes_')`
             ->add(new RoutingMiddleware($this))
 
             // Parse various types of encoded request bodies so that they are
@@ -97,24 +79,34 @@ class Application extends BaseApplication
             // https://book.cakephp.org/4/en/controllers/middleware.html#body-parser-middleware
             ->add(new BodyParserMiddleware())
 
-            // Cross Site Request Forgery (CSRF) Protection Middleware
-            // https://book.cakephp.org/4/en/security/csrf.html#cross-site-request-forgery-csrf-middleware
-            ->add(new CsrfProtectionMiddleware([
-                'httponly' => true,
-            ]));
+            // 💡 修正ポイント: CSRF保護の設定（より強力な判定条件）
+            ->add(function ($request, $handler) {
+                $csrf = new CsrfProtectionMiddleware([
+                    'httponly' => true,
+                ]);
+
+                // APIコントローラー('Todos')の場合はCSRFチェックをスキップする
+                $csrf->skipCheckCallback(function ($request) {
+                    
+                    // 1. コントローラー名での判定 (大文字小文字の両方をチェック)
+                    $controller = $request->getParam('controller');
+                    if ($controller === 'Todos' || $controller === 'todos') {
+                        return true;
+                    }
+                    
+                    // 2. URLパスでの判定 (バックアップ策)
+                    // URLが '/todos' で始まる場合はスキップ
+                    if (strpos($request->getPath(), '/todos') === 0) {
+                        return true;
+                    }
+                    
+                    return false;
+                });
+
+                return $csrf->process($request, $handler);
+            });
 
         return $middlewareQueue;
-    }
-
-    /**
-     * Register application container services.
-     *
-     * @param \Cake\Core\ContainerInterface $container The Container to update.
-     * @return void
-     * @link https://book.cakephp.org/4/en/development/dependency-injection.html#dependency-injection
-     */
-    public function services(ContainerInterface $container): void
-    {
     }
 
     /**
@@ -126,7 +118,11 @@ class Application extends BaseApplication
      */
     protected function bootstrapCli(): void
     {
-        $this->addOptionalPlugin('Bake');
+        try {
+            $this->addPlugin('Bake');
+        } catch (\Exception $e) {
+            // Do not halt if the plugin is missing
+        }
 
         $this->addPlugin('Migrations');
 
